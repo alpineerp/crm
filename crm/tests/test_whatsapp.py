@@ -151,3 +151,62 @@ class TestWhatsAppHooks(FrappeTestCase):
 			frappe.set_user("Administrator")
 
 		self.assertEqual([c.args[0]["assigned_to"] for c in mock_notify.call_args_list], ["Administrator"])
+
+
+class TestWhatsAppRoles(FrappeTestCase):
+	"""add_roles with alpine_whatsapp: sales roles get read only, never WhatsApp Settings."""
+
+	def setUp(self):
+		if "alpine_whatsapp" not in frappe.get_installed_apps():
+			self.skipTest("alpine_whatsapp is not installed on this site")
+
+	def tearDown(self):
+		frappe.db.rollback()
+		frappe.clear_cache()
+
+	def _rule(self, doctype, role):
+		return frappe.db.get_value(
+			"Custom DocPerm",
+			{"parent": doctype, "role": role, "permlevel": 0},
+			["read", "write", "create", "delete"],
+			as_dict=True,
+		)
+
+	def test_sales_roles_get_read_only_on_messages_and_templates(self):
+		from crm.api.whatsapp import add_roles
+
+		add_roles()
+		for doctype in ("WhatsApp Message", "WhatsApp Templates"):
+			for role in ("Sales User", "Sales Manager"):
+				rule = self._rule(doctype, role)
+				self.assertIsNotNone(rule, f"{role} has no rule on {doctype}")
+				self.assertEqual(
+					(rule.read, rule.write, rule.create, rule.delete), (1, 0, 0, 0), f"{role} on {doctype}"
+				)
+
+	def test_sales_roles_get_nothing_on_whatsapp_settings(self):
+		from crm.api.whatsapp import add_roles
+
+		add_roles()
+		for role in ("Sales User", "Sales Manager"):
+			self.assertIsNone(self._rule("WhatsApp Settings", role))
+			self.assertIsNone(self._rule("WhatsApp Account", role))
+
+	def test_add_roles_is_idempotent(self):
+		from crm.api.whatsapp import add_roles
+
+		add_roles()
+		add_roles()
+		count = frappe.db.count(
+			"Custom DocPerm", {"parent": "WhatsApp Message", "role": "Sales User", "permlevel": 0}
+		)
+		self.assertEqual(count, 1)
+
+	def test_after_app_install_ignores_unrelated_apps(self):
+		from crm.api.whatsapp import after_app_install
+
+		with patch("crm.api.whatsapp.add_roles") as add_roles:
+			after_app_install("hrms")
+			add_roles.assert_not_called()
+			after_app_install("alpine_whatsapp")
+			add_roles.assert_called_once()

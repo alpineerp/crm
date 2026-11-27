@@ -370,11 +370,30 @@ def get_from_name(message):
 	return from_name
 
 
+# alpine_whatsapp absorbed frappe_whatsapp and keeps its DocTypes. CRM inserts messages with
+# ignore_permissions, so sales roles only need read: has_permission("read") gates replies and
+# reactions, and the template picker lists templates as the user. Settings and accounts stay
+# with the WhatsApp app's own roles.
+ALPINE_WHATSAPP_READ_DOCTYPES = ["WhatsApp Message", "WhatsApp Templates"]
+
+
 def add_roles():
-	if "frappe_whatsapp" not in frappe.get_installed_apps():
+	installed = frappe.get_installed_apps()
+	role_list = ["Sales Manager", "Sales User"]
+
+	if "alpine_whatsapp" in installed:
+		for doctype in ALPINE_WHATSAPP_READ_DOCTYPES:
+			for role in role_list:
+				if not frappe.db.exists("Role", role):
+					continue
+				if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role}):
+					continue
+				add_permission(doctype, role, 0, "read")
 		return
 
-	role_list = ["Sales Manager", "Sales User"]
+	if "frappe_whatsapp" not in installed:
+		return
+
 	doctypes = ["WhatsApp Message", "WhatsApp Templates", "WhatsApp Settings"]
 	for doctype in doctypes:
 		for role in role_list:
@@ -388,3 +407,10 @@ def add_roles():
 			update_permission_property(doctype, role, 0, "print", 1)
 			update_permission_property(doctype, role, 0, "report", 1)
 			update_permission_property(doctype, role, 0, "export", 1)
+
+
+def after_app_install(app_name):
+	"""Grant the WhatsApp permissions when CRM or a WhatsApp app is installed, in either order,
+	instead of waiting for the next migrate."""
+	if app_name in ("crm", "alpine_whatsapp", "frappe_whatsapp"):
+		add_roles()
